@@ -390,3 +390,53 @@ func TestCodexDrawingTakesItsGroupsImageMember(t *testing.T) {
 		t.Fatalf("asked chat %v, other %v, cpa %v", chat.got("/v1/images/generations"), other.got("/v1/images/generations"), cpa.got("/v1/images/generations"))
 	}
 }
+
+// A Codex an app runs under its own name (Societas Bot's "societas") draws
+// as Codex does: its image tool call carries Codex's turn id, so a bare
+// gpt-image-2 goes to the turn's provider or Settings' pick rather than
+// being looked up as a model of that name, which a Copilot account has not.
+func TestAppHostedCodexDrawsLikeCodex(t *testing.T) {
+	request := func(agent, turn string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+		r.Header.Set("User-Agent", agent)
+		r.Header.Set("originator", agent)
+		if turn != "" {
+			r.Header.Set("x-codex-image-turn-id", turn)
+		}
+		return r
+	}
+	for _, test := range []struct {
+		agent, turn string
+		want        bool
+	}{
+		{"societas", "turn", true},
+		{"societas", "", false},
+	} {
+		if got := drawsAsCodex(request(test.agent, test.turn)); got != test.want {
+			t.Errorf("%+v: drawsAsCodex = %v", test, got)
+		}
+	}
+
+	fresh(t)
+	drawingRelay(t, "fallback", "gpt-image-fallback")
+	st := settings.Load()
+	st.ImageGen = "fallback/gpt-image-fallback"
+	if err := settings.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	encoded, _ := json.Marshal(map[string]any{"model": "gpt-image-2", "prompt": "a magpie"})
+	r := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(string(encoded)))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("User-Agent", "societas/1 (Mac OS 26.7.2; arm64)")
+	r.Header.Set("originator", "societas")
+	r.Header.Set("Authorization", "Bearer magpie-codex")
+	r.Header.Set("x-codex-image-turn-id", "turn")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	var answer imagesAnswer
+	json.Unmarshal(w.Body.Bytes(), &answer)
+	if w.Code != 200 || answer.Model != st.ImageGen {
+		t.Fatalf("app-hosted Codex: %d %s", w.Code, w.Body.String())
+	}
+}

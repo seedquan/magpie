@@ -9,7 +9,7 @@ import (
 )
 
 func (server *Server) drawingModel(request *http.Request, id string) (provider.Provider, string, bool) {
-	if agentOf(request) != "codex" || strings.Contains(id, "/") {
+	if !drawsAsCodex(request) || strings.Contains(id, "/") {
 		return resolveDrawing(id)
 	}
 	preferred, group := server.codexDrawingProvider(request)
@@ -36,6 +36,15 @@ func (server *Server) drawingModel(request *http.Request, id string) (provider.P
 		return resolveDrawing(selected)
 	}
 	return provider.Provider{}, "", false
+}
+
+// drawsAsCodex is an image tool call of a Codex turn: Codex's own, or one
+// of a Codex an app runs as its engine under the app's own name (Societas
+// Bot's app-server names itself "societas"), told by the turn id Codex puts
+// on each image tool call. Such a call asking gpt-image-2 was answered 404
+// "magpie knows no model" while the same Codex under its own name drew.
+func drawsAsCodex(request *http.Request) bool {
+	return agentOf(request) == "codex" || drawingTurnID(request.Header.Get("x-codex-image-turn-id")) != ""
 }
 
 func drawingTurnID(id string) string {
